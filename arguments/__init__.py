@@ -95,7 +95,21 @@ class OptimizationParams(ParamGroup):
         self.w_edge = 1.0             # 边缘强度项权重
         self.w_gradcos = 0.5          # 梯度方向余弦项权重
 
+        # ==== 新增 DispNet 深度损失参数 ====
+        self.lambda_disp = 0.6  # DispNet 深度损失权重
+
+        # ==== 新增：深度渲染损失权重 ====
+        self.lambda_depth_render = 0.2  # 深度渲染损失权重# 对应建议1：外部深度图监督损失权重
+
+        # 对应建议2：自监督重建损失权重
+        self.lambda_repro = 0.2
+
+        # ==== 新增：深度估计损失权重====
+        self.lambda_depth_esti = 0.5  # 深度估计损失权重
+
         super().__init__(parser, "Optimization Parameters")
+
+
 
 def get_combined_args(parser : ArgumentParser):
     cmdlne_string = sys.argv[1:]
