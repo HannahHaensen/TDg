@@ -20,6 +20,74 @@ from utils.image_utils import psnr
 from lpipsPyTorch import lpips
 from arguments import ModelParams, PipelineParams, OptimizationParams
 
+#对两种深度估计图进行归一化处理，放大细节
+def thermal_histogram_normalization_tensor(depth_tensor, Nbin=60):
+    """
+    对深度张量应用直方图归一化处理
+    输入: depth_tensor [1, H, W] 或 [H, W]
+    输出: 归一化后的深度张量，形状相同
+    """
+    # 转换为numpy数组处理
+    if depth_tensor.dim() == 3:
+        depth_np = depth_tensor.squeeze(0).cpu().numpy()
+    else:
+        depth_np = depth_tensor.cpu().numpy()
+
+    # 应用直方图归一化
+    depth_np_normalized = thermal_histogram_normalization(depth_np, Nbin)
+
+    # 转换回tensor
+    depth_normalized = torch.from_numpy(depth_np_normalized).float().to(depth_tensor.device)
+
+    if depth_tensor.dim() == 3:
+        depth_normalized = depth_normalized.unsqueeze(0)
+
+    return depth_normalized
+
+
+def thermal_histogram_normalization(I, Nbin=60):
+    """
+    应用直方图归一化处理，支持单通道图像
+    """
+    if len(I.shape) != 2:
+        raise ValueError("只支持单通道图像")
+
+    y = I.astype(np.float32)
+    all_pixels = y.flatten()
+    tmin = all_pixels.min()
+    tmax = all_pixels.max()
+
+    if tmax - tmin < 1e-8:
+        return I
+
+    bin_edges = np.linspace(tmin, tmax, Nbin + 1)
+    hist, _ = np.histogram(all_pixels, bins=bin_edges)
+    total = hist.sum()
+
+    alpha = hist / total
+    new_bin_offsets = np.concatenate([[0], np.cumsum(alpha)[:-1]])
+
+    y_new = np.zeros_like(y, dtype=np.float32)
+
+    for i in range(Nbin):
+        lower = bin_edges[i]
+        upper = bin_edges[i + 1]
+        mask = (y >= lower) & (y < upper)
+        if not np.any(mask):
+            continue
+        bin_width = upper - lower
+        scale = alpha[i]
+        offset = new_bin_offsets[i]
+        y_new[mask] = scale * (y[mask] - lower) / (bin_width + 1e-8) + offset
+
+    # 转换到0-255范围并应用CLAHE
+    y_new = (y_new * 255).clip(0, 255).astype(np.uint8)
+    clahe = cv2.createCLAHE(clipLimit=2, tileGridSize=(16, 16))
+    y_new = clahe.apply(y_new)
+
+    return y_new.astype(np.float32) / 255.0  # 归一化到[0,1]
+
+
 # -------------------------
 # 引入 DispNet 模型
 # -------------------------
@@ -323,20 +391,79 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
             loss_TD = structural_consistency_loss(image_2.detach(), d_img,
                                                   w_edge=opt.w_edge, w_gradcos=opt.w_gradcos)
 
-        # --------- DispNet 深度估计 loss ----------thermal渲染和thermal GT的深度估计差值
-        loss_dispdepth = torch.tensor(0.0, device="cuda")
-        if depth_estimator is not None:
-            pred_gray = _to_gray_tensor(image_2)  # 渲染结果转灰度
-            gt_gray = _to_gray_tensor(gt_image_2)  # GT 热图转灰度
-            pred_depth = depth_estimator(pred_gray)
-            gt_depth = depth_estimator(gt_gray)
-            loss_dispdepth = l1_loss(pred_depth, gt_depth) + (1.0 - ssim(pred_depth, gt_depth))
+            # # --------- DispNet 深度估计 loss ----------thermal渲染和thermal GT的深度估计差值
+            # loss_dispdepth = torch.tensor(0.0, device="cuda")
+            # if depth_estimator is not None:
+            #     # 对渲染的热成像进行深度估计
+            #     pred_gray = _to_gray_tensor(image_2)  # 渲染结果转灰度
+            #     pred_depth = depth_estimator(pred_gray)
+            #     pred_depth_norm = thermal_histogram_normalization_tensor(pred_depth)
+            #
+            #     # 从depthesti文件夹中读取预计算的深度估计图
+            #     image_name = getattr(viewpoint_cam_2, "image_name", None)
+            #     if image_name is None and hasattr(viewpoint_cam_2, "image_path"):
+            #         image_name = os.path.basename(viewpoint_cam_2.image_path)
+            #
+            #     gt_depth_norm = None
+            #     if image_name:
+            #         # 构建depthesti文件夹路径
+            #         base_path = dataset.source_path if hasattr(dataset, "source_path") else None
+            #         if base_path:
+            #             # 尝试在depthesti/train和depthesti/test中查找
+            #             possible_paths = [
+            #                 os.path.join(base_path, "depthesti", "train", image_name),
+            #                 os.path.join(base_path, "depthesti", "test", image_name),
+            #                 os.path.join(base_path, "depthesti", image_name),
+            #             ]
+            #
+            #             # 确保文件扩展名是png
+            #             for path in possible_paths:
+            #                 if not path.lower().endswith('.png'):
+            #                     path = os.path.splitext(path)[0] + '.png'
+            #
+            #                 if os.path.isfile(path):
+            #                     # 读取深度估计图
+            #                     depth_data = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+            #                     if depth_data is not None:
+            #                         # 处理三通道图像：转换为单通道
+            #                         if depth_data.ndim == 3:
+            #                             # 如果是RGB图像，转换为灰度图
+            #                             depth_data = cv2.cvtColor(depth_data, cv2.COLOR_BGR2GRAY)
+            #
+            #                         # 转换为tensor并归一化
+            #                         depth_tensor = torch.from_numpy(depth_data.astype(np.float32)).to("cuda")
+            #                         if depth_tensor.max() > 1.0:
+            #                             depth_tensor = depth_tensor / 255.0
+            #
+            #                         # 确保形状匹配 [1, H, W]
+            #                         if depth_tensor.dim() == 2:
+            #                             depth_tensor = depth_tensor.unsqueeze(0)
+            #
+            #                         # 调整尺寸以匹配预测深度
+            #                         gt_depth_norm = _maybe_resize_like(depth_tensor, pred_depth_norm)
+            #                         break
+            #
+            #     # 如果找到了预计算的深度估计图，使用它；否则回退到实时估计
+            #     if gt_depth_norm is not None:
+            #         # 对预计算的深度图也进行直方图归一化
+            #         gt_depth_norm = thermal_histogram_normalization_tensor(gt_depth_norm)
+            #     else:
+            #         # 回退到实时深度估计
+            #         gt_gray = _to_gray_tensor(gt_image_2)  # GT 热图转灰度
+            #         gt_depth = depth_estimator(gt_gray)
+            #         gt_depth_norm = thermal_histogram_normalization_tensor(gt_depth)
+            #
+            #     loss_dispdepth = l1_loss(pred_depth_norm, gt_depth_norm) + (1.0 - ssim(pred_depth_norm, gt_depth_norm))
 
-        # 修改总损失计算，添加衰减因子
+        # # 修改总损失计算，添加衰减因子
+        # total_loss = (loss_Trec +
+        #               decay_factor * opt.lambda_tr * loss_TRGB +
+        #               decay_factor * opt.lambda_td * loss_TD +
+        #               opt.lambda_disp * loss_dispdepth +
+        #               decay_factor * opt.lambda_depth_render * loss_depth_render)
         total_loss = (loss_Trec +
                       decay_factor * opt.lambda_tr * loss_TRGB +
                       decay_factor * opt.lambda_td * loss_TD +
-                      opt.lambda_disp * loss_dispdepth +
                       decay_factor * opt.lambda_depth_render * loss_depth_render)
 
         total_loss.backward()
@@ -350,7 +477,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations,
                     "Trec": f"{loss_Trec.item():.4f}",
                     "TRGB": f"{loss_TRGB.item():.4f}",
                     "TD": f"{loss_TD.item():.4f}",
-                    "DispDepth": f"{loss_dispdepth.item():.4f}",
+                    # "DispDepth": f"{loss_dispdepth.item():.4f}",
                 }
                 progress_bar.set_postfix(postfix)
                 progress_bar.update(10)

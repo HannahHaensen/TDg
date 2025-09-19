@@ -126,9 +126,8 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         lambda_temp = gaussians_2.get_xyz.size(0) / ( gaussians_1.get_xyz.size(0) + gaussians_2.get_xyz.size(0))
 
 
-        # total_loss = 0.3 * lambda_temp *loss_1 + 0.6 * lambda_rgb * loss_2
-        # 正确匹配 loss 与所属模型
-        total_loss = 0.2 * lambda_rgb * loss_1 + 0.8 * lambda_temp * loss_2
+        total_loss = 0.3 * lambda_temp *loss_1 + 0.6 * lambda_rgb * loss_2
+
 
         total_loss.backward()
 
