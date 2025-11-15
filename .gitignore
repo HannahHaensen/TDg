@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 *.pyc
 .vscode
 output
@@ -5,4 +6,13 @@ build
 diff_rasterization/diff_rast.egg-info
 diff_rasterization/dist
 tensorboard_3d
+=======
+*.pyc
+.vscode
+output
+build
+diff_rasterization/diff_rast.egg-info
+diff_rasterization/dist
+tensorboard_3d
+>>>>>>> 387d0d2 (updated)
 screenshots
