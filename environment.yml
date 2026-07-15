@@ -1,0 +1,29 @@
+name: thermal-mono-depth
+channels:
+  - nvidia
+  - pytorch
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  - numpy
+  - scipy
+  - matplotlib
+  - pytorch=2.1.2
+  - torchvision=0.16.2
+  - torchaudio=2.1.2
+  - pytorch-cuda=12.1
+  - pillow
+  - tqdm
+  - scikit-image
+  - scikit-learn
+  - imageio
+  - pandas
+  - yaml
+  - pip:
+      - opencv-python
+      - faiss-cpu
+      - xformers==0.0.23
+      - PyYAML
+      - einops
